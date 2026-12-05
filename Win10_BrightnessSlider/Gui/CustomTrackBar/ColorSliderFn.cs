@@ -165,33 +165,21 @@ namespace Win10_BrightnessSlider
             }
             else if (isLight)
             {
-
-                colors.knobColor = Color.FromArgb(0, 120, 215); //win10 blue
+                colors.knobColor = ThemeHelper.GetWindowsAccentColor(true);
                 colors.barElapsedColor = colors.knobColor;
                 colors.barColor = Color.FromArgb(134, 134, 134); // win11 light-theme
-                //colors.bar_BorderColor = ;
             }
             else
             {
-                colors = null;;
+                colors.knobColor = ThemeHelper.GetWindowsAccentColor(false);
+                colors.barElapsedColor = colors.knobColor;
+                colors.barColor = Color.FromArgb(157, 157, 158); // win11 dark track (#9D9D9E)
             }
 
-
-
-            cslider = setStyle_win10_trackbarColor(cslider , colors);
-
-
-            
-            //var knobColor = Color.FromArgb(0, 120, 215); //win10 blue
-            //var barColor = Color.FromArgb(134, 134, 134); // win11 light-theme
-
-            //Color barElapsedColor = knobColor; // win11
-
-            //cslider.ElapsedInnerColor = barElapsedColor;
-            //cslider.ElapsedOuterColor = barElapsedColor;
-
-            //cslider.BarInnerColor = barColor;
-            //cslider.BarOuterColor = barColor;
+            cslider = setStyle_win10_trackbarColor(cslider, colors);
+            cslider.UseWin11Style = true;
+            cslider.ThumbSize = new Size(18, 18);
+            cslider.ThumbRoundRectSize = new Size(18, 18);
 
             return cslider;
         }

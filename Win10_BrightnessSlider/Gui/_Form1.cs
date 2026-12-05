@@ -140,17 +140,53 @@ namespace Win10_BrightnessSlider
         Color BorderColor1 = Color.FromArgb(63, 63, 63);
         Color BackColor1 = Color.FromArgb(31, 31, 31);
         Color TextColor1 = Color.White;
+        bool _acrylicActive = false;
         //customcolor
         Settings settings_forTheme;
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (_acrylicActive)
+            {
+                e.Graphics.Clear(Color.FromArgb(0, 0, 0, 0));
+                return;
+            }
+            base.OnPaintBackground(e);
+        }
+
+        private void ApplyAcrylicIfSupported()
+        {
+            var st = Settings_json.Get();
+            bool wantAcrylic = isWindows11 && (st?.Win11_AcrylicBackdrop ?? true);
+            if (wantAcrylic)
+            {
+                bool isDark = (st?.CustomTheme_Enabled == true && st.customTheme != null)
+                    ? st.customTheme.iconsColor_isLight
+                    : !TaskBarUtil.isTaskbarColor_Light();
+
+                if (this.ApplyAcrylicBackdrop(isDark, BackColor1))
+                {
+                    _acrylicActive = true;
+                    this.BackColor = Color.Black;
+                    fLayPnl1.BackColor = Color.Transparent;
+                    return;
+                }
+            }
+
+            _acrylicActive = false;
+            this.BackColor = BackColor1;
+            fLayPnl1.BackColor = BackColor1;
+        }
         private void SetColors_themeAware()
         {
             //Colors
             this.BackColor = BackColor1;
             notifyIcon_bright.Icon = Resources.sunny_white.BitmapToIcon();
 
-            BorderColor1 = Color.FromArgb(63, 63, 63);
-            BackColor1 = Color.FromArgb(31, 31, 31);
+            BorderColor1 = isWindows11 ? Color.FromArgb(50, 50, 51) : Color.FromArgb(63, 63, 63);
+            BackColor1 = isWindows11 ? Color.FromArgb(41, 41, 42) : Color.FromArgb(31, 31, 31);
             TextColor1 = Color.White;
+            this.BackColor = BackColor1;
 
             bool isLight = TaskBarUtil.isTaskbarColor_Light();
             if (isLight)
@@ -223,6 +259,8 @@ namespace Win10_BrightnessSlider
 
             SetColors_themeAware();
             SetColors_CustomTheme_ifEnabled();
+            ApplyAcrylicIfSupported();
+            ApplyAcrylicIfSupported();
 
             tbxLog_AppendText("\r\n setting up events...");
             notifyIcon_bright.Text = "setting up events...";
@@ -470,26 +508,39 @@ namespace Win10_BrightnessSlider
             ////requires ui to be visible, otherwise error.
             //var ucSlderLi = getUCSliderLi(); //var slider1 = ucSlderLi.FirstOrDefault();
 
-            var riScreen1 = riScreens.FirstOrDefault();
-            if (riScreen1 is null)
+            if (riScreens == null || riScreens.Count == 0)
                 return;
+
+            var targetSetting = Settings_json.Get()?.MouseWheel_Target ?? "All";
+            var targets = new List<RichInfoScreen>();
+            if (targetSetting.Equals("Primary", StringComparison.OrdinalIgnoreCase) ||
+                targetSetting.Equals("First", StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add(riScreens.First());
+            }
+            else if (targetSetting.Equals("Secondary", StringComparison.OrdinalIgnoreCase) ||
+                     targetSetting.Equals("Second", StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add(riScreens.Count > 1 ? riScreens[1] : riScreens[0]);
+            }
+            else
+            {
+                targets.AddRange(riScreens);
+            }
 
             //dont freeze Global Key Hook - release it immediately by doing LongRunningProcess on Seperate Thread. (Task.Run)
             Task.Run(() =>
             {
                 this.Invoke((Action)delegate
                 {
-                    var val = riScreen1.GetBrightness();
+                    foreach (var riScreenX in targets)
+                    {
+                        var val = riScreenX.GetBrightness();
+                        if (val < 0)
+                            continue;
 
-                    if (isIncrement)
-                    {
-                        var newval = MathFn.Clamp(val + 5, 0, 100);
-                        var ret = riScreen1.SetBrightness(newval, true);
-                    }
-                    else //if (e.Delta < 0)
-                    {
-                        var newval = MathFn.Clamp(val - 5, 0, 100);
-                        var ret = riScreen1.SetBrightness(newval, true);
+                        var newval = MathFn.Clamp(val + (isIncrement ? 5 : -5), 0, 100);
+                        riScreenX.SetBrightness(newval, false);
                     }
 
                     if (Visible)
@@ -629,6 +680,7 @@ namespace Win10_BrightnessSlider
             SetColors_ThemeAware_WifiIcon();
 
             SetColors_CustomTheme_ifEnabled();
+            ApplyAcrylicIfSupported();
 
             SetColors_themeAware_RightClickMenus();
 
@@ -636,19 +688,16 @@ namespace Win10_BrightnessSlider
         }
         private void SetColors_themeAware_RightClickMenus()
         {
-
-            //notifyIcon_bright_ContextMenuStrip.ApplyRoundCorners();
-            //notifyIcon_wifi_ContextMenuStrip.ApplyRoundCorners();
-
-            ////ctx menu colors
-            //Console.WriteLine("SetColors_themeAware_RightClickMenus- disabled to test dpi thingy");
-            //return;
-
-            //if i use the code below first show location is little bit problematic
+            var st = Settings_json.Get();
             bool isLight = TaskBarUtil.isTaskbarColor_Light();
             this.Invoke((Action)delegate
             {
-                if (isLight)
+                if (st.CustomTheme_Enabled && st.customTheme != null)
+                {
+                    notifyIcon_bright_ContextMenuStrip.CMS_set_win11_CustomTheme(st.customTheme);
+                    notifyIcon_wifi_ContextMenuStrip.CMS_set_win11_CustomTheme(st.customTheme);
+                }
+                else if (isLight)
                 {
                     notifyIcon_bright_ContextMenuStrip.CMS_set_win11_LightTheme();
                     notifyIcon_wifi_ContextMenuStrip.CMS_set_win11_LightTheme();
@@ -760,11 +809,12 @@ namespace Win10_BrightnessSlider
             var ucSldr = new uc_brSlider3()
             {
                 Margin = Padding.Empty,
-                BackColor = BackColor1,
+                BackColor = _acrylicActive ? Color.Transparent : BackColor1,
             };
             //ucSldr.trackBar1 = ColorSliderFn.setStyle_win10_trackbarColor_withElapsedAccented(ucSldr.trackBar1);
             ucSldr.trackBar1 = ColorSliderFn.setStyle_win10_trackbarColor_v2(ucSldr.trackBar1, settings_forTheme);
-            ucSldr.trackBar1.BackColor = BackColor1;
+            ucSldr.trackBar1.BackColor = _acrylicActive ? Color.Transparent : BackColor1;
+            ucSldr.UseAcrylicGlass = _acrylicActive;
 
 
             ucSldr.lbl_value.ForeColor = TextColor1;
@@ -889,6 +939,8 @@ namespace Win10_BrightnessSlider
 
             try
             {
+                if (ucSlderLi[0] is Control firstCtrl)
+                    this.Width = firstCtrl.Width;
                 this.Height = ucSlderLi.Count() * ucSlderLi[0].Height;
             }
             catch (Exception ex)
@@ -1027,8 +1079,17 @@ namespace Win10_BrightnessSlider
 		/// GUI_Update_AllSliderControls(); <para/>
 		/// eSetVis(true) <para/>
 		/// </summary>
+		private System.Windows.Forms.Timer _flyoutAnimTimer;
+
 		public void eSetVis(bool visible)
 		{
+			if (_flyoutAnimTimer != null)
+			{
+				_flyoutAnimTimer.Stop();
+				_flyoutAnimTimer.Dispose();
+				_flyoutAnimTimer = null;
+			}
+
 			if (visible)
 			{
 				RamLogger.Log($"Show Slider - Win11: {isWindows11}");
@@ -1037,19 +1098,55 @@ namespace Win10_BrightnessSlider
 				this.StartPosition = FormStartPosition.Manual;
 
 				// One simple call handles Win10, Win11, Multi-Monitor, and Taskbar location
-				this.Location = TaskBarLocationFn.GetSliderLocation(this.Size, isWindows11);
+				var targetLoc = TaskBarLocationFn.GetSliderLocation(this.Size, isWindows11);
 
-				// Region for Rounded Corners (Win11 only)
-				this.Region = isWindows11 ? RoundBorders.GetRegion_ForRoundCorner(this.Size, 16) : null;
+				// Crisp native rounded corners & shadow on Win11
+				if (isWindows11)
+				{
+					this.Region = null;
+					this.ApplyRoundCorners(true);
+				}
+				else
+				{
+					this.Region = null;
+				}
 
+				const int slideOffset = 14;
+				const int durationMs = 110;
+				var startTime = Environment.TickCount;
+
+				this.Location = new Point(targetLoc.X, targetLoc.Y + slideOffset);
+				this.Opacity = 0.0;
 				this.TopMost = true;
 				this.Show();
 				this.BringToFront();
 				this.Activate();
 				vis = true;
+
+				_flyoutAnimTimer = new System.Windows.Forms.Timer { Interval = 15 };
+				_flyoutAnimTimer.Tick += (s, ev) =>
+				{
+					double t = Math.Min(1.0, (Environment.TickCount - startTime) / (double)durationMs);
+					double eased = 1.0 - Math.Pow(1.0 - t, 3); // cubic ease-out
+
+					int curY = targetLoc.Y + (int)Math.Round(slideOffset * (1.0 - eased));
+					this.Location = new Point(targetLoc.X, curY);
+					this.Opacity = eased;
+
+					if (t >= 1.0)
+					{
+						this.Location = targetLoc;
+						this.Opacity = 1.0;
+						_flyoutAnimTimer?.Stop();
+						_flyoutAnimTimer?.Dispose();
+						_flyoutAnimTimer = null;
+					}
+				};
+				_flyoutAnimTimer.Start();
 			}
 			else
 			{
+				this.Opacity = 1.0;
 				this.TopMost = false;
 				this.Hide();
 				vis = false;

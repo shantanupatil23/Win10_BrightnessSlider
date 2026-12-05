@@ -24,6 +24,24 @@ namespace Win10_BrightnessSlider
 
         public static bool tracker_jumpToValue_enabled = true;
 
+        private bool _useAcrylicGlass = false;
+        /// <summary>
+        /// When true, hides GDI child Labels/PictureBox (which lose alpha on DWM glass)
+        /// and paints them cleanly with GDI+ in OnPaint.
+        /// </summary>
+        public bool UseAcrylicGlass
+        {
+            get => _useAcrylicGlass;
+            set
+            {
+                _useAcrylicGlass = value;
+                lbl_Name.Visible = !value;
+                lbl_value.Visible = !value;
+                pictureBox1.Visible = !value;
+                Invalidate();
+            }
+        }
+
         public uc_brSlider3()
         {
             InitializeComponent();
@@ -94,6 +112,7 @@ namespace Win10_BrightnessSlider
             if (val != -1)
             {
                 lbl_value.Text = val + "";
+                if (_useAcrylicGlass) Invalidate();
             }
         }
 
@@ -128,10 +147,64 @@ namespace Win10_BrightnessSlider
             lbl_value.Text = val + "";
             if (val != -1)
                 trackBar1.Value = val;
-
+            if (_useAcrylicGlass)
+                Invalidate();
         }
 
-        public void Set_MonitorName(string monitorName) => lbl_Name.Text = monitorName;
+        public void Set_MonitorName(string monitorName)
+        {
+            lbl_Name.Text = monitorName;
+            if (_useAcrylicGlass)
+                Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (_useAcrylicGlass)
+            {
+                e.Graphics.Clear(Color.FromArgb(0, 0, 0, 0));
+                return;
+            }
+            base.OnPaintBackground(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+
+            if (!_useAcrylicGlass)
+                return;
+
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+            if (pictureBox1.Image != null)
+            {
+                e.Graphics.DrawImage(pictureBox1.Image, pictureBox1.Bounds);
+            }
+
+            if (!string.IsNullOrEmpty(lbl_Name.Text))
+            {
+                using (var nameBrush = new SolidBrush(Color.FromArgb(215, lbl_Name.ForeColor)))
+                {
+                    e.Graphics.DrawString(lbl_Name.Text, lbl_Name.Font, nameBrush, lbl_Name.Location);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(lbl_value.Text))
+            {
+                using (var valBrush = new SolidBrush(Color.FromArgb(255, lbl_value.ForeColor)))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
+                {
+                    var valRect = new RectangleF(
+                        trackBar1.Right + 2,
+                        lbl_value.Top,
+                        Math.Max(30, this.ClientSize.Width - trackBar1.Right - 20),
+                        lbl_value.Height);
+                    e.Graphics.DrawString(lbl_value.Text, lbl_value.Font, valBrush, valRect, sf);
+                }
+            }
+        }
 
 
         public string NotifyIconText => " " + riScreen.avail_MonitorName + " : " + lbl_value.Text + "%";
