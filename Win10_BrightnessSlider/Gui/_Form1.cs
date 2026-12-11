@@ -286,8 +286,15 @@ namespace Win10_BrightnessSlider
             notifyIcon_bright.Text = "Dump_Monitor,ShowNamesOnGui ...";
             Task.Run(() =>
             {
-                Dump_Monitor_info_toJsonFile();
-                Output_monitor_ids_toJson_And_ShowNamesOnGui();
+                try
+                {
+                    Dump_Monitor_info_toJsonFile();
+                    Output_monitor_ids_toJson_And_ShowNamesOnGui();
+                }
+                catch (Exception ex)
+                {
+                    RamLogger.Log(ex + "");
+                }
 
                 //throw new Exception("test- exception in taskrun... ");
             });
@@ -389,53 +396,79 @@ namespace Win10_BrightnessSlider
                 File.WriteAllText(MonitorsDump_json.settingFilePath.Replace(".json", ".error.txt"), ex + "");
             }
         }
-        private void Output_monitor_ids_toJson_And_ShowNamesOnGui()
+        private static string GetInitialMonitorName(RichInfoScreen riScr)
         {
+            if (riScr?.WMIMonitorID?.InstanceName == null && riScr?.dc_TargetDeviceName == null)
+                return "";
+
+            var name = riScr.avail_MonitorName_clean;
+            if (string.IsNullOrWhiteSpace(name) || name == "noName" || name.StartsWith("Ex:"))
+                return "";
+
+            return name;
+        }
+
+        private void SetMonitorNameSafe(RichInfoScreen riScr, string name)
+        {
+            if (this.InvokeRequired)
+                this.Invoke((Action)delegate { riScr.MonitorName = name; });
+            else
+                riScr.MonitorName = name;
+        }
+
+        private void Output_monitor_ids_toJson_And_ShowNamesOnGui(List<RichInfoScreen> targetScreens = null)
+        {
+            var screens = targetScreens ?? Form1.riScreens;
+            if (screens == null)
+                return;
+
             //output monitor ids to settings.json
             var settings = Settings_json.Get();
+            bool settingsChanged = false;
             if (settings.monitorNames is null)
-                settings.monitorNames = new List<MonitorNames>();
-
-            foreach (var riScr in riScreens)
             {
+                settings.monitorNames = new List<MonitorNames>();
+                settingsChanged = true;
+            }
+
+            foreach (var riScr in screens)
+            {
+                var initialName = GetInitialMonitorName(riScr);
                 var curRi_monName = new MonitorNames()
                 {
-                    MonitorName = "",
+                    MonitorName = initialName,
                     dc_monitorDevicePath = riScr.dc_TargetDeviceName?.monitorDevicePath ?? null,
                     wmi_InstanceName = riScr.WMIMonitorID?.InstanceName ?? null,
                 };
 
-                //-------- by wmi
-                var foundMon = settings.monitorNames.FirstOrDefault(x => x.wmi_InstanceName == curRi_monName.wmi_InstanceName);
-                if (string.IsNullOrWhiteSpace(curRi_monName.wmi_InstanceName))
-                    foundMon = null;
+                MonitorNames foundMon = null;
+                if (!string.IsNullOrWhiteSpace(curRi_monName.wmi_InstanceName))
+                    foundMon = settings.monitorNames.FirstOrDefault(x => x.wmi_InstanceName == curRi_monName.wmi_InstanceName);
+
+                if (foundMon == null && !string.IsNullOrWhiteSpace(curRi_monName.dc_monitorDevicePath))
+                    foundMon = settings.monitorNames.FirstOrDefault(x => x.dc_monitorDevicePath == curRi_monName.dc_monitorDevicePath);
 
                 if (foundMon != null)
                 {
+                    if (string.IsNullOrWhiteSpace(foundMon.MonitorName) && !string.IsNullOrWhiteSpace(initialName))
+                    {
+                        foundMon.MonitorName = initialName;
+                        settingsChanged = true;
+                    }
+
                     if (!string.IsNullOrWhiteSpace(foundMon.MonitorName))
-                        this.Invoke((Action)delegate { riScr.MonitorName = foundMon.MonitorName; });
-
-                    continue;
-                }
-
-                //-------- by dc
-                var foundMondc = settings.monitorNames.FirstOrDefault(x => x.dc_monitorDevicePath == curRi_monName.dc_monitorDevicePath);
-                if (string.IsNullOrWhiteSpace(curRi_monName.dc_monitorDevicePath))
-                    foundMondc = null;
-
-                if (foundMondc != null)
-                {
-                    if (!string.IsNullOrWhiteSpace(foundMondc.MonitorName))
-                        riScr.MonitorName = foundMondc.MonitorName;
+                        SetMonitorNameSafe(riScr, foundMon.MonitorName);
 
                     continue;
                 }
 
                 //both not found -- add to json
                 settings.monitorNames.Add(curRi_monName);
+                settingsChanged = true;
             }
 
-            settings.SaveTo_JsonFile();
+            if (settingsChanged)
+                settings.SaveTo_JsonFile();
         }
 
 
@@ -581,9 +614,9 @@ namespace Win10_BrightnessSlider
 
                 try
                 {
-                    var riScreens = RePopulateSliders();
+                    var updatedScreens = RePopulateSliders();
                     if (persist_LastBrighnessValue)
-                        RestoreBrighnessLevel_fromBackup(riScreens);
+                        RestoreBrighnessLevel_fromBackup(updatedScreens);
                 }
                 catch (Exception ex)
                 {
@@ -777,6 +810,9 @@ namespace Win10_BrightnessSlider
                 this.ResumeLayout();
             });
 
+            Form1.riScreens = riScreens;
+            Output_monitor_ids_toJson_And_ShowNamesOnGui(riScreens);
+
             return riScreens;
         }
 
@@ -832,7 +868,7 @@ namespace Win10_BrightnessSlider
                 ucSldr.pictureBox1.Image = slider_Image_current();
 
             HelperFn.SetTooltip(ucSldr.pictureBox1, riscrX.TooltipText, riscrX.avail_MonitorName);
-            ucSldr.lbl_Name.Text = riscrX.avail_MonitorName_clean;
+            ucSldr.lbl_Name.Text = !string.IsNullOrWhiteSpace(riscrX.MonitorName) ? riscrX.MonitorName : riscrX.avail_MonitorName_clean;
 
             riscrX.onMonitorNameChanged += name => { ucSldr.Set_MonitorName(name); };
             //ucSldr.lbl_Name.Text = riscrX.TooltipText;
@@ -883,7 +919,7 @@ namespace Win10_BrightnessSlider
                 ucSldr.pictureBox1.Image = slider_Image_current();
 
             HelperFn.SetTooltip(ucSldr.pictureBox1, riscrX.TooltipText, riscrX.avail_MonitorName);
-            ucSldr.lbl_Name.Text = riscrX.avail_MonitorName_clean;
+            ucSldr.lbl_Name.Text = !string.IsNullOrWhiteSpace(riscrX.MonitorName) ? riscrX.MonitorName : riscrX.avail_MonitorName_clean;
 
             riscrX.onMonitorNameChanged += name => { ucSldr.Set_MonitorName(name); };
             //ucSldr.lbl_Name.Text = riscrX.TooltipText;
