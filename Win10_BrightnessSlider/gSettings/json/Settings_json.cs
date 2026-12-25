@@ -12,6 +12,7 @@ namespace Win10_BrightnessSlider
 
     public static class Settings_json
     {
+        private static readonly object _fileLock = new object();
         static string path_local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         //static string path_roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         static Settings_json()
@@ -23,24 +24,36 @@ namespace Win10_BrightnessSlider
 
         public static void Update(Action<Settings> act)
         {
-            var settingsPOCO = Get();
-            act.Invoke(settingsPOCO);
+            lock (_fileLock)
+            {
+                var settingsPOCO = Get();
+                act.Invoke(settingsPOCO);
 
-            SaveTo_JsonFile(settingsPOCO);
+                SaveTo_JsonFile(settingsPOCO);
+            }
         }
         public static Settings Get()
         {
-            if (!File.Exists(settingFilePath))
+            lock (_fileLock)
             {
-                SaveTo_JsonFile(new Settings());
-            }
+                if (!File.Exists(settingFilePath))
+                {
+                    SaveTo_JsonFile(new Settings());
+                }
 
-            Settings settingsPOCO = From_JsonFile();
-            return settingsPOCO;
+                Settings settingsPOCO = From_JsonFile();
+                return settingsPOCO;
+            }
         }
 
 
-        public static void SaveTo_JsonFile(this Settings settingsPOCO) => File.WriteAllText(settingFilePath, settingsPOCO.ToJson());
+        public static void SaveTo_JsonFile(this Settings settingsPOCO)
+        {
+            lock (_fileLock)
+            {
+                File.WriteAllText(settingFilePath, settingsPOCO.ToJson());
+            }
+        }
         private static Settings From_JsonFile() => ToObject(File.ReadAllText(settingFilePath));
         
         public static Settings ToObject(string json) => JsonConvert.DeserializeObject<Settings>(json, Converter._Settings);
