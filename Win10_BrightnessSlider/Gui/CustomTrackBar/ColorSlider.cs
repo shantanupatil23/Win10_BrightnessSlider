@@ -930,12 +930,30 @@ namespace Win10_BrightnessSlider
 
         public float barThickness = 2.5f;
 
+        /// <summary>
+        /// Renders a Windows 11 Fluent-style pill track and two-tone circular thumb.
+        /// </summary>
+        [Description("Use Windows 11 Fluent slider rendering")]
+        [Category("ColorSlider")]
+        [DefaultValue(false)]
+        public bool UseWin11Style { get; set; } = false;
+
         #region Paint
 
         /// <summary>
         /// Raises the <see cref="E:System.Windows.Forms.Control.Paint"></see> event.
         /// </summary>
         /// <param name="e">A <see cref="T:System.Windows.Forms.PaintEventArgs"></see> that contains the event data.</param>
+        protected override void OnPaintBackground(PaintEventArgs pevent)
+        {
+            if (BackColor.A == 0)
+            {
+                pevent.Graphics.Clear(Color.FromArgb(0, 0, 0, 0));
+                return;
+            }
+            base.OnPaintBackground(pevent);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             if (!Enabled)
@@ -954,7 +972,7 @@ namespace Win10_BrightnessSlider
             }
             else
             {
-                if (_mouseEffects && mouseInRegion)
+                if (!UseWin11Style && _mouseEffects && mouseInRegion)
                 {
                     Color[] lightenedColors = LightenColors(_thumbOuterColor, _thumbInnerColor, _thumbPenColor,
                                                             _barInnerColor,
@@ -1093,6 +1111,11 @@ namespace Win10_BrightnessSlider
              
 
                 //draw bar
+                if (UseWin11Style && _barOrientation == Orientation.Horizontal)
+                {
+                    DrawWin11HorizontalSlider(e.Graphics, barRect, thumbRect, barInnerColorPaint, elapsedInnerColorPaint, thumbInnerColorPaint);
+                    return;
+                }
 
                 #region draw inner bar
 
@@ -1490,6 +1513,81 @@ namespace Win10_BrightnessSlider
             }
             finally
             {
+            }
+        }
+
+        private void DrawWin11HorizontalSlider(
+            Graphics g,
+            Rectangle barRect,
+            Rectangle thumbRect,
+            Color trackRemainColor,
+            Color trackElapsedColor,
+            Color accentColor)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            const float trackThickness = 4f;
+            float centerY = barRect.Y + barRect.Height / 2f;
+            float trackLeft = barRect.X + trackThickness / 2f + 1f;
+            float trackRight = barRect.Right - trackThickness / 2f - 1f;
+            float thumbCenterX = thumbRect.X + thumbRect.Width / 2f;
+
+            if (trackRight > trackLeft)
+            {
+                using (var remainPen = new Pen(trackRemainColor, trackThickness)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round
+                })
+                {
+                    g.DrawLine(remainPen, trackLeft, centerY, trackRight, centerY);
+                }
+
+                float elapsedEnd = Math.Min(trackRight, Math.Max(trackLeft, thumbCenterX));
+                if (elapsedEnd > trackLeft + 0.5f)
+                {
+                    using (var elapsedPen = new Pen(trackElapsedColor, trackThickness)
+                    {
+                        StartCap = LineCap.Round,
+                        EndCap = LineCap.Round
+                    })
+                    {
+                        g.DrawLine(elapsedPen, trackLeft, centerY, elapsedEnd, centerY);
+                    }
+                }
+            }
+
+            float thumbSize = Math.Min(thumbRect.Width, thumbRect.Height);
+            var outerRect = new RectangleF(
+                thumbCenterX - thumbSize / 2f,
+                centerY - thumbSize / 2f,
+                thumbSize,
+                thumbSize);
+
+            using (var outerBrush = new SolidBrush(Color.FromArgb(69, 69, 69)))
+            using (var outerPen = new Pen(Color.FromArgb(88, 88, 88), 1f))
+            {
+                g.FillEllipse(outerBrush, outerRect);
+                g.DrawEllipse(outerPen, outerRect);
+            }
+
+            float innerRatio = 0.50f;
+            if (Capture)
+                innerRatio = 0.42f;
+            else if (mouseInThumbRegion || mouseInRegion)
+                innerRatio = 0.60f;
+
+            float innerSize = thumbSize * innerRatio;
+            var innerRect = new RectangleF(
+                thumbCenterX - innerSize / 2f,
+                centerY - innerSize / 2f,
+                innerSize,
+                innerSize);
+
+            using (var innerBrush = new SolidBrush(accentColor))
+            {
+                g.FillEllipse(innerBrush, innerRect);
             }
         }
 

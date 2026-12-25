@@ -27,6 +27,34 @@ public static class DWM_RoundedCorners
     }
 
     /// <summary>
+    /// Enables native Windows 11 Acrylic translucent backdrop using DwmExtendFrameIntoClientArea
+    /// + DWMWA_SYSTEMBACKDROP_TYPE (DWMSBT_TRANSIENTWINDOW).
+    /// </summary>
+    public static bool ApplyAcrylicBackdrop(this Form form, bool isDarkMode, System.Drawing.Color tintColor)
+    {
+        try
+        {
+            // DWMWA_SYSTEMBACKDROP_TYPE (38) requires Windows 11 22H2 (build 22621+)
+            if (Environment.OSVersion.Version.Build < 22621)
+                return false;
+
+            var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+            DwmExtendFrameIntoClientArea(form.Handle, ref margins);
+
+            int dark = isDarkMode ? 1 : 0;
+            DwmSetWindowAttributeInt(form.Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            int backdropType = DWMSBT_TRANSIENTWINDOW;
+            int hr = DwmSetWindowAttributeInt(form.Handle, DWMWA_SYSTEMBACKDROP_TYPE, ref backdropType, sizeof(int));
+            return hr == 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
     /// apply to  RoundedCorners to ContextMenuStrip and its 1st level Dropdown.
     /// </summary>
     public static void ApplyRoundCorners_toContextMenuStrip(ContextMenuStrip ctxMenuStrip)
@@ -73,6 +101,63 @@ public static class DWM_RoundedCorners
         DWMWCP_ROUND = 2,
         DWMWCP_ROUNDSMALL = 3
     }
+
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    private const int DWMSBT_TRANSIENTWINDOW = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MARGINS
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")]
+    private static extern int DwmSetWindowAttributeInt(
+        IntPtr hwnd,
+        int dwAttribute,
+        ref int pvAttribute,
+        int cbAttribute);
+
+    private enum AccentState
+    {
+        ACCENT_DISABLED = 0,
+        ACCENT_ENABLE_GRADIENT = 1,
+        ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
+        ACCENT_ENABLE_BLURBEHIND = 3,
+        ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AccentPolicy
+    {
+        public AccentState AccentState;
+        public int AccentFlags;
+        public uint GradientColor;
+        public int AnimationId;
+    }
+
+    private enum WindowCompositionAttribute
+    {
+        WCA_ACCENT_POLICY = 19
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowCompositionAttributeData
+    {
+        public WindowCompositionAttribute Attribute;
+        public IntPtr Data;
+        public int SizeOfData;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
     [DllImport("dwmapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern long DwmSetWindowAttribute(

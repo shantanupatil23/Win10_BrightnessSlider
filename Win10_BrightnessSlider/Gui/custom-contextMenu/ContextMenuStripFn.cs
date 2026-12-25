@@ -102,6 +102,26 @@ namespace Win10_BrightnessSlider
         public static void CMS_set_win11_LightTheme(this ContextMenuStrip ctxMenuStrip) 
             => set_win11_Theme_common(ctxMenuStrip, CMS_colors.new_Win11_Light());
 
+        public static void CMS_set_win11_CustomTheme(this ContextMenuStrip ctxMenuStrip, CustomTheme theme)
+        {
+            if (theme == null)
+            {
+                CMS_set_win11_DarkTheme(ctxMenuStrip);
+                return;
+            }
+
+            var cmsColors = new CMS_colors
+            {
+                backColor = theme.backColor,
+                textColor = theme.textColor,
+                seperatorColor = theme.borderColor,
+                backColor_hovered = theme.iconsColor_isLight
+                    ? ControlPaint.Light(theme.backColor, 0.14f)
+                    : ControlPaint.Dark(theme.backColor, 0.06f)
+            };
+            set_win11_Theme_common(ctxMenuStrip, cmsColors);
+        }
+
         private static void set_win11_Theme_common(ContextMenuStrip ctxMenuStrip, CMS_colors cmsColors)
         {
             ctxMenuStrip.Renderer = new win11_MenuRenderer(new win11_darkColorTable(cmsColors), cmsColors);
