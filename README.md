@@ -37,6 +37,23 @@ targeting laptops.
 * Volume like Slider to Change Monitor Brightness
 * Option to Run At Startup
 * Ability to *"Rescan/Detect Monitor"* after a Monitor Plugged in/out
+* Native Windows 11 Acrylic backdrop (`DWMSBT_TRANSIENTWINDOW`) with instant popup open (optional flyout animation toggle in tray menu / `settings.json`)
+* Phone-driven **Auto Brightness** over Tailscale & localhost:
+  * Built-in Windows HTTP receiver (default port `8766`, bound to Tailscale CGNAT + `127.0.0.1`) with shared bearer-token auth and a local Warm Paper Web UI (`Tray -> Auto Brightness -> Open Settings & Status (Web UI)`)
+  * Piecewise log-interpolated lux-to-brightness curve, EMA smoothing, deadband/hysteresis, cooldown throttling, and automatic manual-override pause (default 30 min)
+  * Native Kotlin Android companion app in `android-companion/` (sends `Sensor.TYPE_LIGHT` readings only while unlocked, Quick Settings tile, Tailscale/localhost-only cleartext HTTP policy)
+
+#### Running Tests
+
+* Windows auto-brightness unit tests (`.NET 8` console test runner):
+  ```powershell
+  dotnet run --project Win10_BrightnessSlider.Tests
+  ```
+* Android companion unit tests:
+  ```powershell
+  cd android-companion
+  .\gradlew.bat testDebugUnitTest
+  ```
 
 #### ScreenShots
 

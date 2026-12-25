@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Win10_BrightnessSlider\AutoBrightness\AutoBrightnessSettings.cs" Link="UnderTest\AutoBrightnessSettings.cs" />
+    <Compile Include="..\Win10_BrightnessSlider\AutoBrightness\LuxCurveMapper.cs" Link="UnderTest\LuxCurveMapper.cs" />
+    <Compile Include="..\Win10_BrightnessSlider\AutoBrightness\AutoBrightnessEngine.cs" Link="UnderTest\AutoBrightnessEngine.cs" />
+    <Compile Include="..\Win10_BrightnessSlider\AutoBrightness\TailscaleNetworkHelper.cs" Link="UnderTest\TailscaleNetworkHelper.cs" />
+    <Compile Include="..\Win10_BrightnessSlider\AutoBrightness\AutoBrightnessWebUi.cs" Link="UnderTest\AutoBrightnessWebUi.cs" />
+    <Compile Include="..\Win10_BrightnessSlider\AutoBrightness\AutoBrightnessHttpServer.cs" Link="UnderTest\AutoBrightnessHttpServer.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>

@@ -243,3 +243,13 @@ ModelManifest.xml
 
 # FAKE - F# Make
 .fake/
+
+# Secrets, signing material, local databases, logs, and APK artifacts
+*.jks
+*.keystore
+signing.properties
+.env
+*.sqlite
+*.db
+*.jsonl
+*.apk
