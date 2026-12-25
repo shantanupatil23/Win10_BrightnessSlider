@@ -37,6 +37,27 @@ namespace Win10_BrightnessSlider
         public bool Show_PlusMinusButtons { get; set; } = false;
         public bool Show_PlusMinusButtons_v2 { get; set; } = false;
 
+        /// <summary>
+        /// Which monitor(s) to adjust when scrolling over the tray icon: "All", "Primary", or "Secondary".
+        /// </summary>
+        public string MouseWheel_Target { get; set; } = "All";
+
+        /// <summary>
+        /// Enables native Windows 11 Acrylic translucent backdrop on the slider popup.
+        /// </summary>
+        public bool Win11_AcrylicBackdrop { get; set; } = true;
+
+        /// <summary>
+        /// Enables the slide + fade-in flyout animation when opening the slider popup.
+        /// Disabled by default for lighter, instant responsiveness on integrated GPUs.
+        /// </summary>
+        public bool Flyout_Animation { get; set; } = false;
+
+        /// <summary>
+        /// Settings for phone-driven auto brightness over Tailscale/localhost.
+        /// </summary>
+        public AutoBrightnessSettings AutoBrightness { get; set; } = new AutoBrightnessSettings();
+
 
         public bool CustomTheme_Enabled { get; set; } = false;
         public CustomTheme customTheme { get; set; } = new CustomTheme();

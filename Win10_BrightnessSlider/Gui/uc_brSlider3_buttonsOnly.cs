@@ -90,6 +90,7 @@ namespace Win10_BrightnessSlider
             if (val != -1)
             {
                 lbl_value.Text = val + "";
+                (this.FindForm() as Form1)?.NotifyManualBrightnessAdjustment(val);
             }
         }
 
@@ -102,6 +103,7 @@ namespace Win10_BrightnessSlider
             {
                 lbl_value.Text = val + "";
                 trackBar1.Value = val;
+                (this.FindForm() as Form1)?.NotifyManualBrightnessAdjustment(val);
             }
         }
         public void Slider_SetBrightness_UP()

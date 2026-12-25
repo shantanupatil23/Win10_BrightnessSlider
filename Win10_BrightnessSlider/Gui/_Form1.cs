@@ -140,17 +140,53 @@ namespace Win10_BrightnessSlider
         Color BorderColor1 = Color.FromArgb(63, 63, 63);
         Color BackColor1 = Color.FromArgb(31, 31, 31);
         Color TextColor1 = Color.White;
+        bool _acrylicActive = false;
         //customcolor
         Settings settings_forTheme;
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (_acrylicActive)
+            {
+                e.Graphics.Clear(Color.FromArgb(0, 0, 0, 0));
+                return;
+            }
+            base.OnPaintBackground(e);
+        }
+
+        private void ApplyAcrylicIfSupported()
+        {
+            var st = Settings_json.Get();
+            bool wantAcrylic = isWindows11 && (st?.Win11_AcrylicBackdrop ?? true);
+            if (wantAcrylic)
+            {
+                bool isDark = (st?.CustomTheme_Enabled == true && st.customTheme != null)
+                    ? st.customTheme.iconsColor_isLight
+                    : !TaskBarUtil.isTaskbarColor_Light();
+
+                if (this.ApplyAcrylicBackdrop(isDark, BackColor1))
+                {
+                    _acrylicActive = true;
+                    this.BackColor = Color.Black;
+                    fLayPnl1.BackColor = Color.Transparent;
+                    return;
+                }
+            }
+
+            _acrylicActive = false;
+            this.BackColor = BackColor1;
+            fLayPnl1.BackColor = BackColor1;
+        }
         private void SetColors_themeAware()
         {
             //Colors
             this.BackColor = BackColor1;
             notifyIcon_bright.Icon = Resources.sunny_white.BitmapToIcon();
 
-            BorderColor1 = Color.FromArgb(63, 63, 63);
-            BackColor1 = Color.FromArgb(31, 31, 31);
+            BorderColor1 = isWindows11 ? Color.FromArgb(50, 50, 51) : Color.FromArgb(63, 63, 63);
+            BackColor1 = isWindows11 ? Color.FromArgb(41, 41, 42) : Color.FromArgb(31, 31, 31);
             TextColor1 = Color.White;
+            this.BackColor = BackColor1;
 
             bool isLight = TaskBarUtil.isTaskbarColor_Light();
             if (isLight)
@@ -188,7 +224,12 @@ namespace Win10_BrightnessSlider
 
         ToolStripMenuItem mi_update;
         ToolStripMenuItem mi_wifiToggle;
+        ToolStripMenuItem mi_ab_status;
+        ToolStripMenuItem mi_ab_enable;
+        ToolStripMenuItem mi_ab_pause;
         bool updateChecked = false;
+
+        public AutoBrightnessService AutoBrightness { get; private set; }
 
         /// <summary>
         /// debugging helper tool. 
@@ -223,6 +264,7 @@ namespace Win10_BrightnessSlider
 
             SetColors_themeAware();
             SetColors_CustomTheme_ifEnabled();
+            ApplyAcrylicIfSupported();
 
             tbxLog_AppendText("\r\n setting up events...");
             notifyIcon_bright.Text = "setting up events...";
@@ -248,12 +290,22 @@ namespace Win10_BrightnessSlider
             notifyIcon_bright.Text = "Dump_Monitor,ShowNamesOnGui ...";
             Task.Run(() =>
             {
-                Dump_Monitor_info_toJsonFile();
-                Output_monitor_ids_toJson_And_ShowNamesOnGui();
+                try
+                {
+                    Dump_Monitor_info_toJsonFile();
+                    Output_monitor_ids_toJson_And_ShowNamesOnGui();
+                }
+                catch (Exception ex)
+                {
+                    RamLogger.Log(ex + "");
+                }
 
                 //throw new Exception("test- exception in taskrun... ");
             });
 
+
+            tbxLog_AppendText("\r\n initializing Auto Brightness...");
+            InitAutoBrightnessService();
 
             tbxLog_AppendText("\r\n initializing Context Menu...");
             notifyIcon_bright.Text = "initializing Context Menu...";
@@ -265,6 +317,145 @@ namespace Win10_BrightnessSlider
             //GUI_Update_StatesOnControls(); //also set CtxMenu Run At StartUp
 
             notifyIcon_bright.Text = "Win10_BrightnessSlider";
+        }
+
+        private void InitAutoBrightnessService()
+        {
+            if (AutoBrightness != null)
+                return;
+
+            AutoBrightness = new AutoBrightnessService(
+                applyBrightnessToMonitors: ApplyAutoBrightnessToMonitors,
+                getMonitors: GetMonitorStatusSnapshot,
+                onStateChanged: () =>
+                {
+                    if (!IsHandleCreated || IsDisposed)
+                        return;
+                    try
+                    {
+                        BeginInvoke((Action)RefreshAutoBrightnessMenuItems);
+                    }
+                    catch { }
+                });
+
+            this.FormClosing -= Form1_FormClosing_DisposeAutoBrightness;
+            this.FormClosing += Form1_FormClosing_DisposeAutoBrightness;
+        }
+
+        private void Form1_FormClosing_DisposeAutoBrightness(object sender, FormClosingEventArgs e)
+        {
+            AutoBrightness?.Dispose();
+        }
+
+        public void NotifyManualBrightnessAdjustment(int brightness)
+        {
+            AutoBrightness?.NotifyManualOverride(brightness);
+        }
+
+        private List<RichInfoScreen> ResolveTargetMonitors(string targetSetting)
+        {
+            var screens = riScreens;
+            var targets = new List<RichInfoScreen>();
+            if (screens == null || screens.Count == 0)
+                return targets;
+
+            var setting = targetSetting ?? "All";
+            if (setting.Equals("Primary", StringComparison.OrdinalIgnoreCase) ||
+                setting.Equals("First", StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add(screens.First());
+            }
+            else if (setting.Equals("Secondary", StringComparison.OrdinalIgnoreCase) ||
+                     setting.Equals("Second", StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add(screens.Count > 1 ? screens[1] : screens[0]);
+            }
+            else
+            {
+                targets.AddRange(screens);
+            }
+
+            return targets;
+        }
+
+        private void ApplyAutoBrightnessToMonitors(int brightness, string targetSetting)
+        {
+            int clamped = (int)MathFn.Clamp(brightness, 0, 100);
+            var targets = ResolveTargetMonitors(targetSetting);
+            if (targets.Count == 0)
+                return;
+
+            foreach (var riScreenX in targets)
+            {
+                try
+                {
+                    riScreenX.SetBrightness(clamped, false);
+                }
+                catch (Exception ex)
+                {
+                    RamLogger.Log("[AutoBrightness] SetBrightness error: " + ex.Message);
+                }
+            }
+
+            if (!IsHandleCreated || IsDisposed)
+                return;
+
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (Visible)
+                        GUI_Update__AllSliderControls();
+                    else
+                        Update_NotifyIconText_viaRiScreen();
+                });
+            }
+            catch { }
+        }
+
+        private List<MonitorStatusInfo> GetMonitorStatusSnapshot()
+        {
+            var list = new List<MonitorStatusInfo>();
+            var screens = riScreens;
+            if (screens == null)
+                return list;
+
+            foreach (var scr in screens.ToList())
+            {
+                try
+                {
+                    string name = !string.IsNullOrWhiteSpace(scr.MonitorName)
+                        ? scr.MonitorName
+                        : scr.avail_MonitorName_clean;
+                    list.Add(new MonitorStatusInfo
+                    {
+                        Name = name,
+                        Brightness = scr.GetBrightness(),
+                    });
+                }
+                catch { }
+            }
+            return list;
+        }
+
+        private void RefreshAutoBrightnessMenuItems()
+        {
+            if (AutoBrightness == null)
+                return;
+
+            var st = AutoBrightness.CurrentStatus;
+            if (mi_ab_status != null)
+                mi_ab_status.Text = AutoBrightness.BuildTrayStatusLabel();
+
+            if (mi_ab_enable != null)
+                mi_ab_enable.Checked = st.Enabled;
+
+            if (mi_ab_pause != null)
+            {
+                mi_ab_pause.Enabled = st.Enabled;
+                bool isPaused = st.ManuallyPaused || st.OverridePaused;
+                mi_ab_pause.Text = isPaused ? "Resume Auto Brightness" : "Pause Auto Brightness";
+            }
         }
 
 		private void Form1_Shown(object sender, EventArgs e)
@@ -351,53 +542,79 @@ namespace Win10_BrightnessSlider
                 File.WriteAllText(MonitorsDump_json.settingFilePath.Replace(".json", ".error.txt"), ex + "");
             }
         }
-        private void Output_monitor_ids_toJson_And_ShowNamesOnGui()
+        private static string GetInitialMonitorName(RichInfoScreen riScr)
         {
+            if (riScr?.WMIMonitorID?.InstanceName == null && riScr?.dc_TargetDeviceName == null)
+                return "";
+
+            var name = riScr.avail_MonitorName_clean;
+            if (string.IsNullOrWhiteSpace(name) || name == "noName" || name.StartsWith("Ex:"))
+                return "";
+
+            return name;
+        }
+
+        private void SetMonitorNameSafe(RichInfoScreen riScr, string name)
+        {
+            if (this.InvokeRequired)
+                this.Invoke((Action)delegate { riScr.MonitorName = name; });
+            else
+                riScr.MonitorName = name;
+        }
+
+        private void Output_monitor_ids_toJson_And_ShowNamesOnGui(List<RichInfoScreen> targetScreens = null)
+        {
+            var screens = targetScreens ?? Form1.riScreens;
+            if (screens == null)
+                return;
+
             //output monitor ids to settings.json
             var settings = Settings_json.Get();
+            bool settingsChanged = false;
             if (settings.monitorNames is null)
-                settings.monitorNames = new List<MonitorNames>();
-
-            foreach (var riScr in riScreens)
             {
+                settings.monitorNames = new List<MonitorNames>();
+                settingsChanged = true;
+            }
+
+            foreach (var riScr in screens)
+            {
+                var initialName = GetInitialMonitorName(riScr);
                 var curRi_monName = new MonitorNames()
                 {
-                    MonitorName = "",
+                    MonitorName = initialName,
                     dc_monitorDevicePath = riScr.dc_TargetDeviceName?.monitorDevicePath ?? null,
                     wmi_InstanceName = riScr.WMIMonitorID?.InstanceName ?? null,
                 };
 
-                //-------- by wmi
-                var foundMon = settings.monitorNames.FirstOrDefault(x => x.wmi_InstanceName == curRi_monName.wmi_InstanceName);
-                if (string.IsNullOrWhiteSpace(curRi_monName.wmi_InstanceName))
-                    foundMon = null;
+                MonitorNames foundMon = null;
+                if (!string.IsNullOrWhiteSpace(curRi_monName.wmi_InstanceName))
+                    foundMon = settings.monitorNames.FirstOrDefault(x => x.wmi_InstanceName == curRi_monName.wmi_InstanceName);
+
+                if (foundMon == null && !string.IsNullOrWhiteSpace(curRi_monName.dc_monitorDevicePath))
+                    foundMon = settings.monitorNames.FirstOrDefault(x => x.dc_monitorDevicePath == curRi_monName.dc_monitorDevicePath);
 
                 if (foundMon != null)
                 {
+                    if (string.IsNullOrWhiteSpace(foundMon.MonitorName) && !string.IsNullOrWhiteSpace(initialName))
+                    {
+                        foundMon.MonitorName = initialName;
+                        settingsChanged = true;
+                    }
+
                     if (!string.IsNullOrWhiteSpace(foundMon.MonitorName))
-                        this.Invoke((Action)delegate { riScr.MonitorName = foundMon.MonitorName; });
-
-                    continue;
-                }
-
-                //-------- by dc
-                var foundMondc = settings.monitorNames.FirstOrDefault(x => x.dc_monitorDevicePath == curRi_monName.dc_monitorDevicePath);
-                if (string.IsNullOrWhiteSpace(curRi_monName.dc_monitorDevicePath))
-                    foundMondc = null;
-
-                if (foundMondc != null)
-                {
-                    if (!string.IsNullOrWhiteSpace(foundMondc.MonitorName))
-                        riScr.MonitorName = foundMondc.MonitorName;
+                        SetMonitorNameSafe(riScr, foundMon.MonitorName);
 
                     continue;
                 }
 
                 //both not found -- add to json
                 settings.monitorNames.Add(curRi_monName);
+                settingsChanged = true;
             }
 
-            settings.SaveTo_JsonFile();
+            if (settingsChanged)
+                settings.SaveTo_JsonFile();
         }
 
 
@@ -470,26 +687,46 @@ namespace Win10_BrightnessSlider
             ////requires ui to be visible, otherwise error.
             //var ucSlderLi = getUCSliderLi(); //var slider1 = ucSlderLi.FirstOrDefault();
 
-            var riScreen1 = riScreens.FirstOrDefault();
-            if (riScreen1 is null)
+            if (riScreens == null || riScreens.Count == 0)
                 return;
+
+            var targetSetting = Settings_json.Get()?.MouseWheel_Target ?? "All";
+            var targets = new List<RichInfoScreen>();
+            if (targetSetting.Equals("Primary", StringComparison.OrdinalIgnoreCase) ||
+                targetSetting.Equals("First", StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add(riScreens.First());
+            }
+            else if (targetSetting.Equals("Secondary", StringComparison.OrdinalIgnoreCase) ||
+                     targetSetting.Equals("Second", StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add(riScreens.Count > 1 ? riScreens[1] : riScreens[0]);
+            }
+            else
+            {
+                targets.AddRange(riScreens);
+            }
 
             //dont freeze Global Key Hook - release it immediately by doing LongRunningProcess on Seperate Thread. (Task.Run)
             Task.Run(() =>
             {
                 this.Invoke((Action)delegate
                 {
-                    var val = riScreen1.GetBrightness();
+                    int? lastAppliedManual = null;
+                    foreach (var riScreenX in targets)
+                    {
+                        var val = riScreenX.GetBrightness();
+                        if (val < 0)
+                            continue;
 
-                    if (isIncrement)
-                    {
-                        var newval = MathFn.Clamp(val + 5, 0, 100);
-                        var ret = riScreen1.SetBrightness(newval, true);
+                        var newval = MathFn.Clamp(val + (isIncrement ? 5 : -5), 0, 100);
+                        riScreenX.SetBrightness(newval, false);
+                        lastAppliedManual = newval;
                     }
-                    else //if (e.Delta < 0)
+
+                    if (lastAppliedManual.HasValue)
                     {
-                        var newval = MathFn.Clamp(val - 5, 0, 100);
-                        var ret = riScreen1.SetBrightness(newval, true);
+                        NotifyManualBrightnessAdjustment(lastAppliedManual.Value);
                     }
 
                     if (Visible)
@@ -530,9 +767,9 @@ namespace Win10_BrightnessSlider
 
                 try
                 {
-                    var riScreens = RePopulateSliders();
+                    var updatedScreens = RePopulateSliders();
                     if (persist_LastBrighnessValue)
-                        RestoreBrighnessLevel_fromBackup(riScreens);
+                        RestoreBrighnessLevel_fromBackup(updatedScreens);
                 }
                 catch (Exception ex)
                 {
@@ -629,6 +866,7 @@ namespace Win10_BrightnessSlider
             SetColors_ThemeAware_WifiIcon();
 
             SetColors_CustomTheme_ifEnabled();
+            ApplyAcrylicIfSupported();
 
             SetColors_themeAware_RightClickMenus();
 
@@ -636,19 +874,16 @@ namespace Win10_BrightnessSlider
         }
         private void SetColors_themeAware_RightClickMenus()
         {
-
-            //notifyIcon_bright_ContextMenuStrip.ApplyRoundCorners();
-            //notifyIcon_wifi_ContextMenuStrip.ApplyRoundCorners();
-
-            ////ctx menu colors
-            //Console.WriteLine("SetColors_themeAware_RightClickMenus- disabled to test dpi thingy");
-            //return;
-
-            //if i use the code below first show location is little bit problematic
+            var st = Settings_json.Get();
             bool isLight = TaskBarUtil.isTaskbarColor_Light();
             this.Invoke((Action)delegate
             {
-                if (isLight)
+                if (st.CustomTheme_Enabled && st.customTheme != null)
+                {
+                    notifyIcon_bright_ContextMenuStrip.CMS_set_win11_CustomTheme(st.customTheme);
+                    notifyIcon_wifi_ContextMenuStrip.CMS_set_win11_CustomTheme(st.customTheme);
+                }
+                else if (isLight)
                 {
                     notifyIcon_bright_ContextMenuStrip.CMS_set_win11_LightTheme();
                     notifyIcon_wifi_ContextMenuStrip.CMS_set_win11_LightTheme();
@@ -728,6 +963,9 @@ namespace Win10_BrightnessSlider
                 this.ResumeLayout();
             });
 
+            Form1.riScreens = riScreens;
+            Output_monitor_ids_toJson_And_ShowNamesOnGui(riScreens);
+
             return riScreens;
         }
 
@@ -760,11 +998,12 @@ namespace Win10_BrightnessSlider
             var ucSldr = new uc_brSlider3()
             {
                 Margin = Padding.Empty,
-                BackColor = BackColor1,
+                BackColor = _acrylicActive ? Color.Transparent : BackColor1,
             };
             //ucSldr.trackBar1 = ColorSliderFn.setStyle_win10_trackbarColor_withElapsedAccented(ucSldr.trackBar1);
             ucSldr.trackBar1 = ColorSliderFn.setStyle_win10_trackbarColor_v2(ucSldr.trackBar1, settings_forTheme);
-            ucSldr.trackBar1.BackColor = BackColor1;
+            ucSldr.trackBar1.BackColor = _acrylicActive ? Color.Transparent : BackColor1;
+            ucSldr.UseAcrylicGlass = _acrylicActive;
 
 
             ucSldr.lbl_value.ForeColor = TextColor1;
@@ -782,7 +1021,7 @@ namespace Win10_BrightnessSlider
                 ucSldr.pictureBox1.Image = slider_Image_current();
 
             HelperFn.SetTooltip(ucSldr.pictureBox1, riscrX.TooltipText, riscrX.avail_MonitorName);
-            ucSldr.lbl_Name.Text = riscrX.avail_MonitorName_clean;
+            ucSldr.lbl_Name.Text = !string.IsNullOrWhiteSpace(riscrX.MonitorName) ? riscrX.MonitorName : riscrX.avail_MonitorName_clean;
 
             riscrX.onMonitorNameChanged += name => { ucSldr.Set_MonitorName(name); };
             //ucSldr.lbl_Name.Text = riscrX.TooltipText;
@@ -833,7 +1072,7 @@ namespace Win10_BrightnessSlider
                 ucSldr.pictureBox1.Image = slider_Image_current();
 
             HelperFn.SetTooltip(ucSldr.pictureBox1, riscrX.TooltipText, riscrX.avail_MonitorName);
-            ucSldr.lbl_Name.Text = riscrX.avail_MonitorName_clean;
+            ucSldr.lbl_Name.Text = !string.IsNullOrWhiteSpace(riscrX.MonitorName) ? riscrX.MonitorName : riscrX.avail_MonitorName_clean;
 
             riscrX.onMonitorNameChanged += name => { ucSldr.Set_MonitorName(name); };
             //ucSldr.lbl_Name.Text = riscrX.TooltipText;
@@ -889,6 +1128,8 @@ namespace Win10_BrightnessSlider
 
             try
             {
+                if (ucSlderLi[0] is Control firstCtrl)
+                    this.Width = firstCtrl.Width;
                 this.Height = ucSlderLi.Count() * ucSlderLi[0].Height;
             }
             catch (Exception ex)
@@ -1027,8 +1268,17 @@ namespace Win10_BrightnessSlider
 		/// GUI_Update_AllSliderControls(); <para/>
 		/// eSetVis(true) <para/>
 		/// </summary>
+		private System.Windows.Forms.Timer _flyoutAnimTimer;
+
 		public void eSetVis(bool visible)
 		{
+			if (_flyoutAnimTimer != null)
+			{
+				_flyoutAnimTimer.Stop();
+				_flyoutAnimTimer.Dispose();
+				_flyoutAnimTimer = null;
+			}
+
 			if (visible)
 			{
 				RamLogger.Log($"Show Slider - Win11: {isWindows11}");
@@ -1037,19 +1287,68 @@ namespace Win10_BrightnessSlider
 				this.StartPosition = FormStartPosition.Manual;
 
 				// One simple call handles Win10, Win11, Multi-Monitor, and Taskbar location
-				this.Location = TaskBarLocationFn.GetSliderLocation(this.Size, isWindows11);
+				var targetLoc = TaskBarLocationFn.GetSliderLocation(this.Size, isWindows11);
 
-				// Region for Rounded Corners (Win11 only)
-				this.Region = isWindows11 ? RoundBorders.GetRegion_ForRoundCorner(this.Size, 16) : null;
+				// Crisp native rounded corners & shadow on Win11
+				if (isWindows11)
+				{
+					this.Region = null;
+					this.ApplyRoundCorners(true);
+				}
+				else
+				{
+					this.Region = null;
+				}
 
+				bool useAnimation = Settings_json.Get()?.Flyout_Animation ?? false;
+				if (!useAnimation)
+				{
+					this.Location = targetLoc;
+					this.Opacity = 1.0;
+					this.TopMost = true;
+					this.Show();
+					this.BringToFront();
+					this.Activate();
+					vis = true;
+					return;
+				}
+
+				const int slideOffset = 14;
+				const int durationMs = 110;
+				var startTime = Environment.TickCount;
+
+				this.Location = new Point(targetLoc.X, targetLoc.Y + slideOffset);
+				this.Opacity = 0.0;
 				this.TopMost = true;
 				this.Show();
 				this.BringToFront();
 				this.Activate();
 				vis = true;
+
+				_flyoutAnimTimer = new System.Windows.Forms.Timer { Interval = 15 };
+				_flyoutAnimTimer.Tick += (s, ev) =>
+				{
+					double t = Math.Min(1.0, (Environment.TickCount - startTime) / (double)durationMs);
+					double eased = 1.0 - Math.Pow(1.0 - t, 3); // cubic ease-out
+
+					int curY = targetLoc.Y + (int)Math.Round(slideOffset * (1.0 - eased));
+					this.Location = new Point(targetLoc.X, curY);
+					this.Opacity = eased;
+
+					if (t >= 1.0)
+					{
+						this.Location = targetLoc;
+						this.Opacity = 1.0;
+						_flyoutAnimTimer?.Stop();
+						_flyoutAnimTimer?.Dispose();
+						_flyoutAnimTimer = null;
+					}
+				};
+				_flyoutAnimTimer.Start();
 			}
 			else
 			{
+				this.Opacity = 1.0;
 				this.TopMost = false;
 				this.Hide();
 				vis = false;
@@ -1433,6 +1732,67 @@ https://github.com/blackholeearth/Win10_BrightnessSlider
 
 
 
+            var mi_autoBrightness = new ToolStripMenuItem("Auto Brightness");
+            cms.Items.Add(mi_autoBrightness);
+            {
+                mi_autoBrightness.DropDown.ApplyRoundCorners(true);
+                mi_autoBrightness.DropDownOpening += (snd, ev) => RefreshAutoBrightnessMenuItems();
+
+                mi_ab_status = new ToolStripMenuItem(AutoBrightness?.BuildTrayStatusLabel() ?? "Status: Disabled")
+                {
+                    Enabled = false
+                };
+
+                mi_ab_enable = new ToolStripMenuItem("Enable Receiver")
+                {
+                    Checked = AutoBrightness?.CurrentSettings?.Enabled ?? false
+                };
+                mi_ab_enable.Click += (snd, ev) =>
+                {
+                    if (AutoBrightness == null) return;
+                    bool nextEnabled = !AutoBrightness.CurrentSettings.Enabled;
+                    AutoBrightness.SetEnabled(nextEnabled);
+                    RefreshAutoBrightnessMenuItems();
+                };
+
+                mi_ab_pause = new ToolStripMenuItem("Pause Auto Brightness");
+                mi_ab_pause.Click += (snd, ev) =>
+                {
+                    AutoBrightness?.TogglePause();
+                    RefreshAutoBrightnessMenuItems();
+                };
+
+                var mi_ab_webui = new ToolStripMenuItem("Open Settings & Status (Web UI)", null, (snd, ev) =>
+                {
+                    if (AutoBrightness == null) return;
+                    var url = AutoBrightness.EnsureWebUiRunningAndGetUrl();
+                    ProcessStart(url);
+                });
+
+                var mi_ab_copyUrl = new ToolStripMenuItem("Copy Tailscale URL", null, (snd, ev) =>
+                {
+                    if (AutoBrightness == null) return;
+                    Clipboard.SetText(AutoBrightness.GetPreferredTailscaleUrl());
+                });
+
+                var mi_ab_copyToken = new ToolStripMenuItem("Copy Auth Token", null, (snd, ev) =>
+                {
+                    var tok = AutoBrightness?.CurrentSettings?.SharedToken;
+                    if (!string.IsNullOrWhiteSpace(tok))
+                        Clipboard.SetText(tok);
+                });
+
+                mi_autoBrightness.DropDown.Items.Add(mi_ab_status);
+                mi_autoBrightness.DropDown.Items.Add("-");
+                mi_autoBrightness.DropDown.Items.Add(mi_ab_enable);
+                mi_autoBrightness.DropDown.Items.Add(mi_ab_pause);
+                mi_autoBrightness.DropDown.Items.Add("-");
+                mi_autoBrightness.DropDown.Items.Add(mi_ab_webui);
+                mi_autoBrightness.DropDown.Items.Add(mi_ab_copyUrl);
+                mi_autoBrightness.DropDown.Items.Add(mi_ab_copyToken);
+                RefreshAutoBrightnessMenuItems();
+            }
+
             var mi_extras = new ToolStripMenuItem("Extras");
             cms.Items.Add(mi_extras);
             {
@@ -1456,6 +1816,19 @@ https://github.com/blackholeearth/Win10_BrightnessSlider
                 mi_extras.DropDown.Items.Add(new ToolStripMenuItem("___ReMap Keys___") { Enabled = false });
                 mi_extras.DropDown.Items.Add(mi_remapKey1);
                 mi_extras.DropDown.Items.Add(mi_hotkey_everything);
+                mi_extras.DropDown.Items.Add("-");
+                var mi_flyoutAnim = new ToolStripMenuItem("Flyout Animation")
+                {
+                    Checked = settingsX.Flyout_Animation,
+                    ToolTipText = "Enable slide & fade animation when opening the popup (off by default for lower GPU usage)."
+                };
+                mi_flyoutAnim.Click += (snd, ev) =>
+                {
+                    var _mix = snd as ToolStripMenuItem;
+                    _mix.Checked = !_mix.Checked;
+                    Settings_json.Update(st => st.Flyout_Animation = _mix.Checked);
+                };
+                mi_extras.DropDown.Items.Add(mi_flyoutAnim);
                 //mi_extras.DropDown.Items.Add("-");
             }
             cms.Items.Add(mi_wifiToggle);
@@ -1482,6 +1855,7 @@ https://github.com/blackholeearth/Win10_BrightnessSlider
             {
                 if (e1.Button == MouseButtons.Right)
                 {
+                    RefreshAutoBrightnessMenuItems();
                     //hide Taskbar App icon. 
                     UnsafeNativeMethods.SetForegroundWindow(new HandleRef(cms, cms.Handle));
                     cms.Show_win11Style_atlocation(notifyIcon_bright);
@@ -1764,6 +2138,7 @@ https://github.com/blackholeearth/Win10_BrightnessSlider
 			// Yine debounce/gecikme ile kontrol et
 			Task.Run(async () => {
 				await Task.Delay(2000); // 2 saniye bekle
+				AutoBrightness?.RefreshNetworkBindings();
 				this.Invoke((Action)delegate { Try_Set_Wifi_StatusText(); });
 			});
 		}
